@@ -30,6 +30,7 @@ Set these as environment variables, or copy `.env.example` to `.env`.
 | `MAX_SESSIONS` | Max simultaneous sessions. Creating another one is answered with `error`/`serverFull`. Default `1000`. |
 | `MAX_CLIENTS_PER_SESSION` | Max members per session. Joining a full session is answered with `error`/`sessionFull`. Default `100`. |
 | `MESSAGE_RATE_PER_SEC` / `MESSAGE_BURST` | Per-connection token bucket: sustained messages per second / burst size. A client exceeding it is disconnected with close code `1008`. Defaults `40` / `80`. |
+| `RECONNECT_GRACE_MS` | How long a member's place is held after its connection dropped without it leaving on purpose (page reload, Desktop ⇄ Mobile switch, network blip). Meanwhile the others see the member as *reconnecting*; a page that returns with its resume token takes the place back silently, otherwise the member is removed when the time is up. Leaving, being removed and dissolving are immediate. Default `10000` (10 s). |
 
 Client names are stripped of control characters and capped at 64 characters (device types: 32); messages larger than 64 KB are rejected. Unresponsive connections are dropped by a 30 s heartbeat. Every connection must send a `protocolVersion` matching the server's (see the wire protocol below); otherwise it is answered with `error`/`protocolMismatch` and closed.
 

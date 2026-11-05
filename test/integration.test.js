@@ -3,8 +3,12 @@ const assert = require('node:assert/strict');
 const { createServer } = require('../src/app');
 const { listen, connectClient } = require('./helpers');
 
+// These tests are about the message flow itself, so a closed socket should
+// mean "left" right away; the grace period has its own tests (resume.test.js).
+const NO_GRACE = { reconnectGraceMs: 0 };
+
 test('full session lifecycle over the real wire protocol', async (t) => {
-    const { server } = await createServer();
+    const { server } = await createServer({ limits: NO_GRACE });
     const port = await listen(server);
     t.after(() => server.close());
 
@@ -42,7 +46,7 @@ test('full session lifecycle over the real wire protocol', async (t) => {
 });
 
 test('joining an unknown session returns an error and closes the socket', async (t) => {
-    const { server } = await createServer();
+    const { server } = await createServer({ limits: NO_GRACE });
     const port = await listen(server);
     t.after(() => server.close());
 
@@ -51,7 +55,7 @@ test('joining an unknown session returns an error and closes the socket', async 
 });
 
 test('malformed raw frames are ignored without breaking the connection or session', async (t) => {
-    const { server } = await createServer();
+    const { server } = await createServer({ limits: NO_GRACE });
     const port = await listen(server);
     t.after(() => server.close());
 
@@ -81,7 +85,7 @@ test('malformed raw frames are ignored without breaking the connection or sessio
 });
 
 test('an oversized message closes only that connection, not the whole server', async (t) => {
-    const { server } = await createServer();
+    const { server } = await createServer({ limits: NO_GRACE });
     const port = await listen(server);
     t.after(() => server.close());
 
@@ -101,7 +105,7 @@ test('an oversized message closes only that connection, not the whole server', a
 });
 
 test('terminating a dead connection (as the heartbeat sweep would) cleans up the session like a normal close', async (t) => {
-    const { server, wss } = await createServer();
+    const { server, wss } = await createServer({ limits: NO_GRACE });
     const port = await listen(server);
     t.after(() => server.close());
 

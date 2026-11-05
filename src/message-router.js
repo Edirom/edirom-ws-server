@@ -19,7 +19,11 @@ function createMessageRouter({ sessionStore, broadcast, state, protocol, log = d
 
         removeClient(ctx, messageJson) {
             const target = sessionStore.findClient(ctx.sessionId, messageJson.clientId);
-            if (target && target.ws.readyState === WebSocket.OPEN) {
+            // A member that is waiting for its page to come back has no
+            // socket to notify; it is simply left to the grace period.
+            if (target && target.ws && target.ws.readyState === WebSocket.OPEN) {
+                // Removed on purpose (also used to leave): no grace period.
+                target.leaving = true;
                 broadcast.closeWithMessage([target.ws], protocol.build('clientRemoved'));
             }
         },

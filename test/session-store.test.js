@@ -54,11 +54,11 @@ test('findClient() locates a client by id within a session', () => {
     assert.equal(store.findClient(sessionId, 'missing'), undefined);
 });
 
-test('getSessionData() reports id + metadata for every member', () => {
+test('getSessionData() reports id, metadata and status for every member', () => {
     const store = createSessionStore();
-    const client = { id: 'c1', ws: fakeSocket(), metadata: { name: 'Alice', deviceType: 'desktop' } };
+    const client = { id: 'c1', ws: fakeSocket(), metadata: { name: 'Alice', deviceType: 'desktop' }, status: 'connected' };
     const sessionId = store.create(client);
-    assert.deepEqual(store.getSessionData(sessionId), { sessionMembers: [{ id: 'c1', metadata: client.metadata }] });
+    assert.deepEqual(store.getSessionData(sessionId), { sessionMembers: [{ id: 'c1', metadata: client.metadata, status: 'connected' }] });
 });
 
 test('getSessionData() returns an empty member list for an unknown session', () => {

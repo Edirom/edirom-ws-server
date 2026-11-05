@@ -92,14 +92,18 @@ function createSessionStore() {
         session.peakConcurrentMembers = Math.max(session.peakConcurrentMembers, session.clients.length);
     }
 
+    // `target` is the client itself or its socket (a reconnecting client has
+    // no socket, so callers holding one can only pass the client).
     // Returns the termination summary if removing this client just emptied
     // (and therefore deleted) the session, otherwise null.
-    function removeClient(ws, sessionId) {
+    function removeClient(target, sessionId) {
         const session = sessions[sessionId];
         if (!session) return null;
 
-        const leavingClient = session.clients.find(c => c.ws === ws);
-        session.clients = session.clients.filter(c => c.ws !== ws);
+        const isTarget = (c) => c === target || (c.ws !== null && c.ws === target);
+        const leavingClient = session.clients.find(isTarget);
+        session.clients = session.clients.filter(c => !isTarget(c));
+        if (leavingClient) clearGraceTimer(leavingClient);
 
         if (leavingClient) {
             const rosterEntry = session.roster.find(r => r.id === leavingClient.id && r.leftAt === null);
@@ -118,13 +122,28 @@ function createSessionStore() {
         return null;
     }
 
+    function clearGraceTimer(client) {
+        if (client.graceTimer) {
+            clearTimeout(client.graceTimer);
+            client.graceTimer = null;
+        }
+    }
+
+    // The client of this session that is waiting for its page to come back
+    // and owns this token. An active client's token never matches, so a
+    // duplicated tab (which copies sessionStorage) can't take over a live one.
+    function findPendingByToken(sessionId, token) {
+        if (typeof token !== 'string' || token === '') return undefined;
+        return sessions[sessionId]?.clients.find(c => c.status === 'reconnecting' && c.resumeToken === token);
+    }
+
     function findClient(sessionId, clientId) {
         return sessions[sessionId]?.clients.find(c => c.id === clientId);
     }
 
     function getSessionData(sessionId) {
         if (!sessionId || !sessions[sessionId]) return { sessionMembers: [] };
-        const sessionMembers = sessions[sessionId].clients.map(c => ({ id: c.id, metadata: c.metadata }));
+        const sessionMembers = sessions[sessionId].clients.map(c => ({ id: c.id, metadata: c.metadata, status: c.status }));
         return { sessionMembers };
     }
 
@@ -141,6 +160,7 @@ function createSessionStore() {
 
         const summary = buildTerminationSummary(session, sessionId, 'explicitDissolve', Date.now());
 
+        session.clients.forEach(clearGraceTimer);
         delete sessions[sessionId];
 
         return { sockets: socketsToClose, summary };
@@ -163,6 +183,7 @@ function createSessionStore() {
             const summary = buildTerminationSummary(session, sessionId, reason, now);
             return { sockets, summary };
         });
+        Object.values(sessions).forEach(session => session.clients.forEach(clearGraceTimer));
         Object.keys(sessions).forEach(sessionId => delete sessions[sessionId]);
         return results;
     }
@@ -189,13 +210,14 @@ function createSessionStore() {
                 name: c.metadata?.name,
                 deviceType: c.metadata?.deviceType,
                 joinedAt: new Date(c.joinedAt).toISOString(),
+                status: c.status,
                 connectedForMs: now - c.joinedAt,
                 state: c.state
             }))
         }));
     }
 
-    return { create, get, addClient, removeClient, findClient, getSessionData, dissolve, dissolveAll, count, overview, listSessions };
+    return { create, get, addClient, removeClient, findClient, findPendingByToken, getSessionData, dissolve, dissolveAll, count, overview, listSessions };
 }
 
 module.exports = { createSessionStore, buildTerminationSummary };

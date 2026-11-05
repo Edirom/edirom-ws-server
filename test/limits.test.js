@@ -15,11 +15,11 @@ test('the defaults match the agreed caps', () => {
 });
 
 test('loadLimits applies valid env overrides', () => {
-    const limits = loadLimits({ MAX_CONNECTIONS: '50', MAX_SESSIONS: '7', MAX_CLIENTS_PER_SESSION: '3', MESSAGE_RATE_PER_SEC: '5', MESSAGE_BURST: '9' });
-    assert.deepEqual(limits, { maxConnections: 50, maxSessions: 7, maxClientsPerSession: 3, messageRatePerSec: 5, messageBurst: 9 });
+    const limits = loadLimits({ MAX_CONNECTIONS: '50', MAX_SESSIONS: '7', MAX_CLIENTS_PER_SESSION: '3', MESSAGE_RATE_PER_SEC: '5', MESSAGE_BURST: '9', RECONNECT_GRACE_MS: '2500' });
+    assert.deepEqual(limits, { maxConnections: 50, maxSessions: 7, maxClientsPerSession: 3, messageRatePerSec: 5, messageBurst: 9, reconnectGraceMs: 2500 });
 });
 
 test('loadLimits ignores garbage, zero, negative and fractional values', () => {
-    const limits = loadLimits({ MAX_CONNECTIONS: 'lots', MAX_SESSIONS: '0', MAX_CLIENTS_PER_SESSION: '-4', MESSAGE_RATE_PER_SEC: '1.5', MESSAGE_BURST: '' });
+    const limits = loadLimits({ MAX_CONNECTIONS: 'lots', MAX_SESSIONS: '0', MAX_CLIENTS_PER_SESSION: '-4', MESSAGE_RATE_PER_SEC: '1.5', MESSAGE_BURST: '', RECONNECT_GRACE_MS: '0' });
     assert.deepEqual(limits, DEFAULT_LIMITS);
 });

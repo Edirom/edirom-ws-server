@@ -71,6 +71,18 @@ function adoptSessionState(joiningClient, existingClients) {
 }
 
 /**
+ * The state a returning member is brought back to: what the server held for
+ * it while its page was away (it kept following the other members meanwhile).
+ * Values still at their default are left out, so a member that never reported
+ * a state is not reset to nothing.
+ * @returns {Object} The patch to send to the member as its initial `syncState`.
+ */
+function getResumePatch(client) {
+    const shared = getSharedState(client.state);
+    return Object.fromEntries(Object.entries(shared).filter(([key, value]) => value !== STATE_SCHEMA[key].default));
+}
+
+/**
  * Handles a client's `updateState` message ("my state changed").
  *
  * payload: { patch: { <key>: <value>, … }, cause?: "user" | "syncResult" }
@@ -120,5 +132,6 @@ module.exports = {
     sanitizeStatePatch,
     getSharedState,
     adoptSessionState,
+    getResumePatch,
     applyStateUpdate
 };

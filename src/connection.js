@@ -1,6 +1,6 @@
 const WebSocket = require('ws');
-const { createClient, sanitizeLabel } = require('./client');
-const { adoptSessionState } = require('./state');
+const { createClient, sanitizeLabel, issueResumeToken } = require('./client');
+const { adoptSessionState, getResumePatch } = require('./state');
 const broadcast = require('./broadcast');
 const sessionLogger = require('./session-logger');
 const { DEFAULT_LIMITS, MAX_CLIENT_NAME_LENGTH, MAX_DEVICE_TYPE_LENGTH } = require('./limits');
@@ -63,6 +63,7 @@ function createUpgradeHandler({ wss, sessionStore, messageRouter, protocol, limi
         const isPing = url.searchParams.get(protocol.CONNECT_PARAMS.ping) === 'true';
         const protocolCompatible = url.searchParams.get(protocol.CONNECT_PARAMS.protocolVersion) === String(protocol.PROTOCOL_VERSION);
         const requestedSessionId = url.searchParams.get(protocol.CONNECT_PARAMS.sessionId)?.toUpperCase() ?? null;
+        const resumeToken = url.searchParams.get(protocol.CONNECT_PARAMS.resumeToken);
 
         let client = null;
         let sessionId = null;
@@ -124,10 +125,34 @@ function createUpgradeHandler({ wss, sessionStore, messageRouter, protocol, limi
                 });
                 const sessionData = sessionStore.getSessionData(sessionId);
                 // The creator keeps the default state and reports its real state itself.
-                broadcast.safeSend(ws, protocol.build('sessionJoined', { sessionId, clientId: client.id, sessionData }));
+                broadcast.safeSend(ws, protocol.build('sessionJoined', { sessionId, clientId: client.id, sessionData, resumeToken: client.resumeToken }));
+
+            } else if (sessionStore.findPendingByToken(requestedSessionId, resumeToken)) {
+                // The previous page of this member (same tab, e.g. before a reload or a
+                // Desktop/Mobile switch) is being held in the session: take over its place.
+                // Nobody is told it left or joined — only that its status is 'connected' again.
+                client = sessionStore.findPendingByToken(requestedSessionId, resumeToken);
+                sessionId = requestedSessionId;
+                clearTimeout(client.graceTimer);
+                client.graceTimer = null;
+                client.ws = ws;
+                client.status = 'connected';
+                client.resumeToken = issueResumeToken();
+                client.metadata.name = sanitizeLabel(url.searchParams.get(protocol.CONNECT_PARAMS.clientName), MAX_CLIENT_NAME_LENGTH);
+                client.metadata.deviceType = sanitizeLabel(url.searchParams.get(protocol.CONNECT_PARAMS.deviceType), MAX_DEVICE_TYPE_LENGTH);
+                activity.event(`${describeClient(client)} resumed session ${sessionId}`, {
+                    event: 'session_resumed', sessionId, clientId: client.id, name: client.metadata.name, deviceType: client.metadata.deviceType
+                });
+                const sessionData = sessionStore.getSessionData(sessionId);
+                broadcast.safeSend(ws, protocol.build('sessionJoined', { sessionId, clientId: client.id, sessionData, resumeToken: client.resumeToken, resumed: true }));
+                // Like any joiner it gets an initial syncState (always sent, see below), here with
+                // the state held for it while away.
+                broadcast.safeSend(ws, protocol.build('syncState', { patch: getResumePatch(client) }));
+                broadcast.broadcastToSession(sessionStore.get(sessionId), protocol.build('sessionDataUpdated', { sessionData }), ws);
 
             } else if (sessionStore.get(requestedSessionId)) {
                 // Session ID found → join the existing session
+                // (also the fallback for an unknown, expired or already used resume token)
                 if (sessionStore.get(requestedSessionId).clients.length >= limits.maxClientsPerSession) {
                     log.warn(`Refused ${describeClient(client)}: session ${requestedSessionId} is full (${limits.maxClientsPerSession} clients)`, { sessionId: requestedSessionId, limit: limits.maxClientsPerSession }, { throttle: 'session-full' });
                     rejectWith(protocol.ERROR_REASONS.sessionFull);
@@ -140,7 +165,7 @@ function createUpgradeHandler({ wss, sessionStore, messageRouter, protocol, limi
                     event: 'session_joined', sessionId, clientId: client.id, name: client.metadata.name, deviceType: client.metadata.deviceType
                 });
                 const sessionData = sessionStore.getSessionData(sessionId);
-                broadcast.safeSend(ws, protocol.build('sessionJoined', { sessionId, clientId: client.id, sessionData }));
+                broadcast.safeSend(ws, protocol.build('sessionJoined', { sessionId, clientId: client.id, sessionData, resumeToken: client.resumeToken }));
                 // Always sent (even with an empty patch): tells the joiner its initial state is complete.
                 broadcast.safeSend(ws, protocol.build('syncState', { patch: initialSyncPatch }));
                 // Notify the other clients in the session
@@ -192,27 +217,61 @@ function createUpgradeHandler({ wss, sessionStore, messageRouter, protocol, limi
                 }
             });
 
-            ws.on('close', (code) => {
-                // Pings, refused connections and members of an already
-                // dissolved session have nothing to report here.
-                if (!sessionId || !sessionStore.get(sessionId)) return;
+            // Removes the client for good: tells the others and ends the session if
+            // that was its last member. `closeCode` is undefined when the member
+            // never came back within the grace period.
+            const leaveSession = (closeCode) => {
                 const who = describeClient(client);
-                const closeNote = describeClose(code);
-                const summary = sessionStore.removeClient(ws, sessionId);
+                const closeNote = closeCode === undefined ? ' (did not return in time)' : describeClose(closeCode);
+                const summary = sessionStore.removeClient(client, sessionId);
                 if (summary) {
                     sessionLogger.logSessionTerminated(summary);
                     activity.event(`${who} left session ${sessionId}${closeNote}; session ended after ${formatDuration(summary.durationMs)} (all members left)`, {
-                        event: 'session_ended', sessionId, reason: summary.reason, durationMs: summary.durationMs, clientId: client.id, closeCode: code
+                        event: 'session_ended', sessionId, reason: summary.reason, durationMs: summary.durationMs, clientId: client.id, closeCode
                     });
                     return;
                 }
                 const remainingSession = sessionStore.get(sessionId);
                 activity.event(`${who} left session ${sessionId}${closeNote}; ${plural(remainingSession.clients.length, 'member')} remaining`, {
-                    event: 'session_left', sessionId, clientId: client.id, closeCode: code
+                    event: 'session_left', sessionId, clientId: client.id, closeCode
                 });
                 const clientData = { id: client.id, metadata: client.metadata };
                 const sessionData = sessionStore.getSessionData(sessionId);
-                broadcast.broadcastToSession(remainingSession, protocol.build('clientDisconnected', { clientData, sessionData }), ws);
+                broadcast.broadcastToSession(remainingSession, protocol.build('clientDisconnected', { clientData, sessionData }));
+            };
+
+            // The socket dropped but the member may only be reloading the page (or
+            // switching between the Desktop and Mobile UI): keep its place for a
+            // moment instead of telling everyone it left. The members see it as
+            // 'reconnecting'; a returning page resumes it (see the upgrade branch above).
+            const holdPlace = (closeCode) => {
+                const closingSessionId = sessionId;
+                client.ws = null;
+                client.status = 'reconnecting';
+                activity.event(`${describeClient(client)} disconnected from session ${closingSessionId}${describeClose(closeCode)}; holding their place for ${formatDuration(limits.reconnectGraceMs)}`, {
+                    event: 'session_member_reconnecting', sessionId: closingSessionId, clientId: client.id, closeCode, graceMs: limits.reconnectGraceMs
+                });
+                client.graceTimer = setTimeout(() => {
+                    client.graceTimer = null;
+                    // Guards against a session that ended meanwhile; dissolving
+                    // also cancels this timer, so this is only insurance.
+                    if (sessionStore.get(closingSessionId)?.clients.includes(client)) leaveSession(undefined);
+                }, limits.reconnectGraceMs);
+                client.graceTimer.unref();
+                const sessionData = sessionStore.getSessionData(closingSessionId);
+                broadcast.broadcastToSession(sessionStore.get(closingSessionId), protocol.build('sessionDataUpdated', { sessionData }));
+            };
+
+            ws.on('close', (code) => {
+                // Pings, refused connections and members of an already
+                // dissolved session have nothing to report here.
+                if (!sessionId || !sessionStore.get(sessionId)) return;
+                // A socket this client no longer owns (it was taken over) has nothing to report either.
+                if (client.ws !== ws) return;
+                // 1008 (rate limit exceeded) is no reload: no place is held for it.
+                const leftOnPurpose = client.leaving || code === 1008 || !(limits.reconnectGraceMs > 0);
+                if (leftOnPurpose) leaveSession(code);
+                else holdPlace(code);
             });
         });
     };

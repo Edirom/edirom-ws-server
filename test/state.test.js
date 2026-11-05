@@ -6,6 +6,7 @@ const {
     sanitizeStatePatch,
     getSharedState,
     adoptSessionState,
+    getResumePatch,
     applyStateUpdate
 } = require('../src/state');
 
@@ -93,4 +94,12 @@ test('applyStateUpdate skips other clients that already have the value', () => {
     const session = { clients: [sender, other] };
     const ops = applyStateUpdate(sender, session, { patch: { edition: 'ed-1' } });
     assert.deepEqual(ops, []);
+});
+
+test('getResumePatch returns only the shared values that were ever set', () => {
+    const fresh = { state: createDefaultState() };
+    assert.deepEqual(getResumePatch(fresh), {}, 'a member that never reported is not reset to defaults');
+
+    const set = { state: { ...createDefaultState(), edition: 'ed-1', connection: 'c-1' } };
+    assert.deepEqual(getResumePatch(set), { edition: 'ed-1', connection: 'c-1' });
 });

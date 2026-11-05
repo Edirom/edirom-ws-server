@@ -7,7 +7,8 @@ const { listen, connectClient, buildUrl, getProtocol } = require('./helpers');
 
 // Boots a real server on an ephemeral port with optional limit overrides.
 async function startServer(t, limits) {
-    const { server, wss } = await createServer({ limits });
+    // Unless a test says otherwise a closed socket means "left" right away (no grace period).
+    const { server, wss } = await createServer({ limits: { reconnectGraceMs: 0, ...limits } });
     const port = await listen(server);
     t.after(() => server.close());
     return { server, wss, port };
