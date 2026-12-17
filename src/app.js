@@ -30,7 +30,7 @@ async function createServer({ limits: limitOverrides = {} } = {}) {
     server.on('error', (err) => log.error('HTTP server error', { err }));
 
     const sessionStore = createSessionStore();
-    const messageRouter = createMessageRouter({ sessionStore, broadcast, state, protocol });
+    const messageRouter = createMessageRouter({ sessionStore, broadcast, state, protocol, limits });
 
     server.on('upgrade', createUpgradeHandler({ wss, sessionStore, messageRouter, protocol, limits }));
 
@@ -56,7 +56,7 @@ async function createServer({ limits: limitOverrides = {} } = {}) {
         res.json({ sessionCount: sessionStore.count(), sessions: sessionStore.listSessions() });
     });
 
-    return { server, wss, sessionStore, protocol, limits };
+    return { server, wss, sessionStore, protocol, limits, messageRouter };
 }
 
 module.exports = { createServer };

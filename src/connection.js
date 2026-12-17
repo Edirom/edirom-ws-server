@@ -224,7 +224,9 @@ function createUpgradeHandler({ wss, sessionStore, messageRouter, protocol, limi
                 const who = describeClient(client);
                 const closeNote = closeCode === undefined ? ' (did not return in time)' : describeClose(closeCode);
                 const summary = sessionStore.removeClient(client, sessionId);
+                messageRouter.clientGone?.(client);
                 if (summary) {
+                    messageRouter.sessionEnded?.(sessionId);
                     sessionLogger.logSessionTerminated(summary);
                     activity.event(`${who} left session ${sessionId}${closeNote}; session ended after ${formatDuration(summary.durationMs)} (all members left)`, {
                         event: 'session_ended', sessionId, reason: summary.reason, durationMs: summary.durationMs, clientId: client.id, closeCode
@@ -248,6 +250,8 @@ function createUpgradeHandler({ wss, sessionStore, messageRouter, protocol, limi
                 const closingSessionId = sessionId;
                 client.ws = null;
                 client.status = 'reconnecting';
+                // A page that is reloading can't open a document it is sent meanwhile.
+                messageRouter.clientGone?.(client);
                 activity.event(`${describeClient(client)} disconnected from session ${closingSessionId}${describeClose(closeCode)}; holding their place for ${formatDuration(limits.reconnectGraceMs)}`, {
                     event: 'session_member_reconnecting', sessionId: closingSessionId, clientId: client.id, closeCode, graceMs: limits.reconnectGraceMs
                 });

@@ -31,6 +31,7 @@ Set these as environment variables, or copy `.env.example` to `.env`.
 | `MAX_CLIENTS_PER_SESSION` | Max members per session. Joining a full session is answered with `error`/`sessionFull`. Default `100`. |
 | `MESSAGE_RATE_PER_SEC` / `MESSAGE_BURST` | Per-connection token bucket: sustained messages per second / burst size. A client exceeding it is disconnected with close code `1008`. Defaults `40` / `80`. |
 | `RECONNECT_GRACE_MS` | How long a member's place is held after its connection dropped without it leaving on purpose (page reload, Desktop ⇄ Mobile switch, network blip). Meanwhile the others see the member as *reconnecting*; a page that returns with its resume token takes the place back silently, otherwise the member is removed when the time is up. Leaving, being removed and dissolving are immediate. Default `10000` (10 s). |
+| `DOCUMENT_TRANSFER_TIMEOUT_MS` | How long the target of a document transfer (one member sending a document to another, see `sendDocument` in the wire protocol) has to report whether it opened the document. When the time is up, the sender is told the transfer timed out and keeps its document. Default `15000` (15 s). |
 
 Client names are stripped of control characters and capped at 64 characters (device types: 32); messages larger than 64 KB are rejected. Unresponsive connections are dropped by a 30 s heartbeat. Every connection must send a `protocolVersion` matching the server's (see the wire protocol below); otherwise it is answered with `error`/`protocolMismatch` and closed.
 
@@ -49,4 +50,6 @@ Client names are stripped of control characters and capped at 64 characters (dev
 ## Wire protocol
 
 The wire protocol is defined in code, once, in [`ws-protocol.js`](https://github.com/Edirom/edirom-connected-workspace/blob/main/ws-protocol.js) inside the `edirom-connected-workspace` repo (vendored here as a git submodule at `vendor/edirom-connected-workspace`) — that file is the single source of truth for both this server and the canonical browser client. For a human-readable overview (message tables, when each one is sent), see [that repo's README, "Wire protocol" section](https://github.com/Edirom/edirom-connected-workspace#wire-protocol) Which state keys exist (`edition`, `work`, `connection`) is defined by `STATE_SCHEMA` in [`src/state.js`](src/state.js).
+
+Document transfers (`sendDocument` → `incomingDocument` → `documentResult` → `documentTransferResult`) are relayed by [`src/document-transfer.js`](src/document-transfer.js): the server refuses a transfer to a member that is not in the session or is reconnecting, fails it as `targetLeft` when the target drops before answering, and as `timeout` after `DOCUMENT_TRANSFER_TIMEOUT_MS`. The links themselves are user content and only ever appear in `debug` logs.
 
